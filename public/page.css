@@ -1,0 +1,13 @@
+@font-face{font-family:"Inter Tight";src:url(/fonts/inter-tight.woff2) format("woff2");font-weight:100 900;font-display:swap}
+body{margin:0;background:#fff;color:#0b1020;font:17px/1.55 "Inter Tight",system-ui,sans-serif}
+main{max-width:62ch;margin:0 auto;padding:28px 24px 64px}
+h1{margin:0 0 6px;font-size:40px;line-height:1.05;letter-spacing:-.045em}
+h2{margin:32px 0 4px;font-size:21px;letter-spacing:-.02em}
+p{margin:0 0 10px;color:#3c4356}
+code{font-size:15px;overflow-wrap:anywhere}
+a{color:#1a45e0;font-weight:600;text-underline-offset:3px}
+a:focus-visible{outline:3px solid #1f4fff;outline-offset:3px;border-radius:4px}
+.links{margin:8px 0 0;padding:0;list-style:none}
+.links li{display:flex;flex-wrap:wrap;gap:0 14px;padding:10px 0;border-top:1px solid #d9dde6}
+.links a{flex:0 0 190px}
+.links span{color:#4a5164}

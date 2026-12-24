@@ -1,0 +1,238 @@
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, readdir, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, test } from 'node:test';
+import { demo } from '../dev/demo.js';
+import { appUrl } from '../public/links.js';
+import { start } from '../server/index.js';
+import { loadConfig, parseConfig } from '../server/config.js';
+import { BUCKET, StatusWatcher, framable } from '../server/status.js';
+import { Store } from '../server/store.js';
+import { WidgetRunner, buildWidgets, loadTypes } from '../server/widgets.js';
+
+const root = new URL('..', import.meta.url).pathname;
+const temp = () => mkdtemp(join(tmpdir(), 'ctos-test-'));
+const empty = () => new Store('/dev/null/none');
+const types = await loadTypes(join(root, 'widgets'));
+const widgetsOf = async () => buildWidgets((await loadConfig(join(root, 'example'), {})).widgets, types);
+const APP = { id: 'x', name: 'X', icon: 'x.svg', probe: 'http://x/' };
+const reply = (body, status = 200) => new Response(JSON.stringify(body), { status });
+
+let site;
+let base;
+before(async () => {
+  site = await demo({ port: 0 });
+  base = `http://127.0.0.1:${site.port}`;
+  await site.first;
+});
+after(() => site.stop());
+
+test('the example settings are valid and every icon exists', async () => {
+  const { apps } = await loadConfig(join(root, 'example'), {});
+  for (const a of apps) assert.ok((await stat(join(root, 'public/icons', a.icon))).size > 0);
+});
+
+test('mistakes in the settings are named in the error', () => {
+  const bad = (extra, message) => assert.throws(() => parseConfig({ domain: 'a.example.com', apps: [APP], ...extra }), message);
+  bad({ apps: [{ ...APP, colour: 'red' }] }, /app 1 \(x\): unknown key "colour"/);
+  bad({ apps: [APP, APP] }, /app "x": id is used twice/);
+  bad({ apps: [{ ...APP, folder: 'gpu' }] }, /there is no folder "gpu"/);
+  bad({ apps: [{ ...APP, url: 'javascript:alert(1)' }] }, /must start with http/);
+  bad({ apps: [{ ...APP, icon: '../x.svg' }] }, /icon must be/);
+  bad({ apps: [{ ...APP, path: '//evil.example' }] }, /path must start with one/);
+  bad({ domain: undefined }, /needs a "url"/);
+  bad({ domain: 'https://a.example.com' }, /plain domain/);
+  bad({ domain: '${NOPE}' }, /\$\{NOPE\}, but that variable is not set/);
+  assert.throws(() => buildWidgets([{ type: 'nope', id: 'n' }], types), /no type "nope". Known types: beszel, immich/);
+});
+
+test('private values can come from the environment', () => {
+  assert.equal(parseConfig({ domain: '${TAILNET}', apps: [APP] }, { TAILNET: 'a.ts.net' }).domain, 'a.ts.net');
+});
+
+test('a missing settings file says what to do', async () => {
+  await assert.rejects(loadConfig(await temp(), {}), /Copy the one in example/);
+});
+
+test('links stay on the door you came in by', () => {
+  const app = { id: 'pihole', path: '/admin', folder: null };
+  const at = (host, extra) => appUrl({ ...app, ...extra }, host, { domain: 't.ts.net', folders: [{ id: 'gpu', domain: 'gpu.ts.net' }, { id: 'plain' }] });
+  assert.equal(at('lab.home.example.net'), 'https://pihole.home.example.net/admin');
+  assert.equal(at('lab.t.ts.net:443'), 'https://pihole.t.ts.net/admin');
+  assert.equal(at('127.0.0.1:3090'), 'https://pihole.t.ts.net/admin');
+  assert.equal(at('localhost'), 'https://pihole.t.ts.net/admin');
+  assert.equal(at('"><script>.a.b'), 'https://pihole.t.ts.net/admin');
+  assert.equal(at('lab.home.example.net', { folder: 'gpu' }), 'https://pihole.gpu.ts.net/admin');
+  assert.equal(at('lab.home.example.net', { folder: 'plain' }), 'https://pihole.home.example.net/admin');
+  assert.equal(at('lab.home.example.net', { url: 'http://192.0.2.4:80/' }), 'http://192.0.2.4:80/');
+});
+
+test('your own icons and widgets are picked up', async () => {
+  const dir = await temp();
+  await mkdir(join(dir, 'icons'));
+  await mkdir(join(dir, 'widgets'));
+  await writeFile(join(dir, 'icons/x.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+  await writeFile(join(dir, 'widgets/count.js'), "export default { cards: [{ id: 'n', title: 'N' }], async load({ options }) { return { n: { value: options.start } }; } };");
+  const config = parseConfig({ name: 'A $& <b>', apps: [{ ...APP, url: 'http://x/' }], widgets: [{ type: 'count', url: 'http://x/', start: 7 }] });
+  const own = await start({ port: 0, configDir: dir, config, dataFile: join(dir, 'h.json'), secretsDir: dir });
+  try {
+    await own.first;
+    const at = `http://127.0.0.1:${own.port}`;
+    assert.equal((await fetch(`${at}/icons/x.svg`)).status, 200);
+    assert.equal((await fetch(`${at}/about/`)).status, 404);
+    assert.match(await (await fetch(at)).text(), /<title>A \$&amp; &lt;b&gt;<\/title>/);
+    assert.equal((await (await fetch(`${at}/api/state`)).json()).widgets[0].value, 7);
+  } finally {
+    await own.stop();
+  }
+});
+
+test('frame rules are read the way browsers read them', () => {
+  const f = (h) => framable(new Headers(h));
+  assert.equal(f({}), true);
+  assert.equal(f({ 'x-frame-options': 'SAMEORIGIN' }), false);
+  assert.equal(f({ 'content-security-policy': "default-src 'self'; frame-ancestors 'self'" }), false);
+  assert.equal(f({ 'content-security-policy': 'frame-ancestors *', 'x-frame-options': 'DENY' }), true);
+  assert.equal(f({ 'content-security-policy': "default-src 'self'" }), true);
+});
+
+test('one missed check is not an outage, two are', async () => {
+  const app = { id: 'a', probe: 'http://a/', path: '/' };
+  let ok = true;
+  const w = new StatusWatcher([app], empty(), { fetch: async () => (ok ? new Response('') : Promise.reject(new Error('no'))) });
+  const up = () => w.snapshot()[0].up;
+  assert.equal(up(), null);
+  await w.check(app);
+  assert.equal(up(), true);
+  ok = false;
+  await w.check(app);
+  assert.equal(up(), true);
+  await w.check(app);
+  assert.equal(up(), false);
+  ok = true;
+  await w.check(app);
+  assert.equal(up(), true);
+  assert.match(w.history('a'), /^-{47}0$/); // The outage stays on record.
+});
+
+test('history covers 24 hours and drops what is older', async () => {
+  const app = { id: 'a', probe: 'http://a/', path: '/' };
+  const w = new StatusWatcher([app], empty(), { fetch: async () => new Response('') });
+  const t = 1000 * BUCKET;
+  await w.check(app, t);
+  await w.check(app, t + 2 * BUCKET);
+  assert.match(w.history('a', t + 2 * BUCKET), /^-{45}1-1$/);
+  await w.check(app, t + 48 * BUCKET);
+  assert.equal(Object.keys(w.store.data.status.a).length, 2);
+});
+
+test('a redirect to a page that refuses frames is noticed, on the local address', async () => {
+  const seen = [];
+  const app = { id: 'a', probe: 'http://127.0.0.1:1/ping', path: '/' };
+  const w = new StatusWatcher([app], empty(), {
+    fetch: async (url) => {
+      seen.push(String(url));
+      return seen.length === 1
+        ? new Response(null, { status: 302, headers: { location: 'https://a.example.ts.net/login' } })
+        : new Response('', { headers: { 'x-frame-options': 'DENY' } });
+    },
+  });
+  await w.checkFrame(app);
+  assert.equal(w.snapshot()[0].frame, false);
+  assert.deepEqual(seen, ['http://127.0.0.1:1/', 'http://127.0.0.1:1/login']);
+});
+
+test('history survives a restart, and a damaged file is not fatal', async () => {
+  const file = join(await temp(), 'deep/history.json');
+  const a = await new Store(file).load();
+  a.record('x', 1, { now: 1000, every: 10 });
+  a.record('x', 2, { now: 1005, every: 10 });
+  a.record('x', 3, { now: 1010, every: 10 });
+  await a.save();
+  assert.deepEqual((await new Store(file).load()).series('x'), [[1000, 1], [1010, 3]]);
+  await writeFile(file, '{oops');
+  assert.deepEqual((await new Store(file).load()).series('x'), []);
+});
+
+test('every widget fills all of its cards from the stand-ins', async () => {
+  const { widgets } = await (await fetch(`${base}/api/state`)).json();
+  assert.deepEqual(widgets.map((w) => w.id), ['speedtest-tracker.download', 'immich.items', 'pihole.blocked', 'beszel.memory', 'beszel.storage']);
+  for (const w of widgets) {
+    assert.equal(w.problem, null, w.id);
+    assert.equal(typeof w.value, 'number', w.id);
+  }
+  assert.equal(widgets[1].note, '126 added this week');
+});
+
+test('missing keys and dead apps are reported without details', async () => {
+  const all = await widgetsOf();
+  const dir = await temp();
+  const r = new WidgetRunner(all, empty(), { secretsDir: dir, fetch: async () => { throw new Error('secret-host refused'); } });
+  await r.refreshAll();
+  const problems = Object.fromEntries(r.snapshot().map((c) => [c.id, c.problem]));
+  assert.equal(problems['pihole.blocked'], 'setup');
+  assert.equal(problems['speedtest-tracker.download'], 'offline');
+  assert.ok(!JSON.stringify(r.snapshot()).includes('secret-host'));
+});
+
+test('an expired sign-in is renewed once, and the session is reused', async () => {
+  const dir = await temp();
+  await writeFile(join(dir, 'pihole_api_key'), 'key\n');
+  const pihole = (await widgetsOf()).filter((w) => w.id === 'pihole');
+  let logins = 0;
+  let valid = 1;
+  const r = new WidgetRunner(pihole, empty(), {
+    secretsDir: dir,
+    fetch: async (url, { headers, body }) => {
+      if (String(url).endsWith('/api/auth')) {
+        assert.equal(JSON.parse(body).password, 'key');
+        return reply({ session: { sid: ++logins } });
+      }
+      return headers['X-FTL-SID'] === valid ? reply({ queries: { percent_blocked: 5, blocked: 1 } }) : reply({}, 401);
+    },
+  });
+  await r.refresh(pihole[0]);
+  await r.refresh(pihole[0]);
+  assert.equal(logins, 1);
+  valid = 2;
+  await r.refresh(pihole[0]);
+  assert.equal(logins, 2);
+  assert.equal(r.snapshot()[0].problem, null);
+  valid = 99; // Refused for good: give up instead of signing in forever.
+  await r.refresh(pihole[0]);
+  assert.equal(logins, 3);
+  assert.equal(r.snapshot()[0].problem, 'offline');
+  assert.equal(r.snapshot()[0].value, 5); // Last good number is kept.
+});
+
+test('keys never reach the browser', async () => {
+  const dir = await temp();
+  for (const n of ['pihole_api_key', 'immich_api_key', 'photos_api_key', 'beszel_username', 'beszel_password']) await writeFile(join(dir, n), `TOPSECRET-${n}`);
+  const all = await widgetsOf();
+  const r = new WidgetRunner(all, empty(), { secretsDir: dir, fetch: async (u, { headers, body }) => { throw new Error(`${u} ${JSON.stringify(headers)} ${body}`); } });
+  await r.refreshAll();
+  assert.ok(!JSON.stringify(r.snapshot()).includes('TOPSECRET'));
+});
+
+test('the site serves its pages and nothing outside public/', async () => {
+  for (const p of ['/', '/about', '/about/', '/map/', '/site.webmanifest', '/icons/immich.svg', '/desktop.js', '/fonts/inter-tight.woff2', '/healthz']) {
+    const res = await fetch(base + p);
+    assert.equal(res.status, 200, p);
+    assert.match(res.headers.get('content-security-policy'), /default-src 'none'/);
+  }
+  for (const p of ['/..%2fpackage.json', '/icons/..%2fconfig.json', '/icons/..%2fabout.html', '/icons/%2e%2e/%2e%2e/package.json', '/..%2f..%2fetc%2fpasswd', '/nope', '/icons', '/%00']) {
+    assert.equal((await fetch(base + p)).status, 404, p);
+  }
+  assert.equal((await fetch(`${base}/%zz`)).status, 400);
+  assert.equal((await fetch(`${base}/api/state`, { method: 'POST' })).status, 405);
+  const html = await (await fetch(base)).text();
+  assert.ok(!html.includes('{{') && html.includes('<title>ctOS</title>'));
+});
+
+test('unchanged files are not sent again', async () => {
+  const first = await fetch(`${base}/desktop.css`);
+  await first.text();
+  const again = await fetch(`${base}/desktop.css`, { headers: { 'if-none-match': first.headers.get('etag') } });
+  assert.equal(again.status, 304);
+});

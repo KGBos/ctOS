@@ -1,0 +1,1 @@
+{ "name": "{{name}}", "short_name": "{{name}}", "start_url": "/", "display": "standalone", "background_color": "#2a1147", "theme_color": "#2a1147", "icons": [{ "src": "/icons/site.svg", "sizes": "any", "type": "image/svg+xml" }] }

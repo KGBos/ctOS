@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1c1250">
+<title>{{name}}</title>
+<link rel="icon" href="/icons/site.svg" type="image/svg+xml">
+<link rel="manifest" href="/site.webmanifest">
+<link rel="stylesheet" href="/desktop.css">
+<script type="module" src="/desktop.js"></script>
+</head>
+<body>
+<header class="bar glass">
+  <h1>{{name}}</h1>
+  <nav class="pages" aria-label="Site"><a href="/about/" data-page="about" hidden></a><a href="/map/" data-page="map">Map</a></nav>
+  <div class="search">
+    <input id="q" type="search" role="combobox" aria-expanded="false" aria-controls="hits" aria-autocomplete="list" aria-label="Search apps or the web" placeholder="Search apps or the web" autocomplete="off" spellcheck="false">
+    <ul id="hits" role="listbox" aria-label="Results" hidden></ul>
+  </div>
+  <button id="summary" class="summary" type="button">Checking apps</button>
+  <time id="clock"></time>
+</header>
+<main class="desk">
+  <div id="apps" class="apps"></div>
+  <aside id="widgets" class="widgets" aria-label="Live numbers"></aside>
+  <div id="windows" class="windows"></div>
+</main>
+<nav id="dock" class="dock glass" aria-label="Dock"></nav>
+<noscript><p class="noscript">The desktop needs scripts. <a href="/map/">Open the plain list of links.</a></p></noscript>
+</body>
+</html>

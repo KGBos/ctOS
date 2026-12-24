@@ -1,0 +1,36 @@
+{
+  "name": "ctOS",
+  "server": "the server",
+  "domain": "home.example.com",
+  "about": "How it works",
+  "folders": [
+    {"id": "gpu", "name": "AI tools", "desc": "Local models, speech and images", "note": "These run on a machine that may be asleep, so off is normal.", "optional": true}
+  ],
+  "apps": [
+    {"id": "immich", "name": "Immich", "desc": "Photos", "icon": "immich.svg", "probe": "http://127.0.0.1:2283/api/server/ping", "dock": true},
+    {"id": "vaultwarden", "name": "Vaultwarden", "desc": "Password manager", "icon": "vaultwarden.svg", "probe": "http://127.0.0.1:8222/alive", "dock": true, "window": false},
+    {"id": "paperless", "name": "Paperless", "desc": "Document archive", "icon": "paperless-ngx.svg", "probe": "http://127.0.0.1:8010/"},
+    {"id": "stirling-pdf", "name": "Stirling PDF", "desc": "PDF toolbox", "icon": "stirling-pdf.svg", "probe": "http://127.0.0.1:8088/"},
+    {"id": "homebox", "name": "Homebox", "desc": "Home inventory", "icon": "homebox.svg", "probe": "http://127.0.0.1:7745/api/v1/status"},
+    {"id": "mealie", "name": "Mealie", "desc": "Recipes and meal plans", "icon": "mealie.svg", "probe": "http://127.0.0.1:9925/api/app/about"},
+    {"id": "home-assistant", "name": "Home Assistant", "desc": "Home automation", "icon": "home-assistant.svg", "probe": "http://127.0.0.1:8123/manifest.json", "dock": true},
+    {"id": "beszel", "name": "Beszel", "desc": "Host and container health", "icon": "beszel.svg", "probe": "http://127.0.0.1:8090/"},
+    {"id": "scrutiny", "name": "Scrutiny", "desc": "Hard drive health", "icon": "scrutiny.svg", "probe": "http://127.0.0.1:8084/"},
+    {"id": "uptime-kuma", "name": "Uptime Kuma", "desc": "Uptime alerts and history", "icon": "uptime-kuma.svg", "probe": "http://127.0.0.1:3002/", "path": "/dashboard"},
+    {"id": "upsnap", "name": "UpSnap", "desc": "Wake or sleep your machines", "icon": "upsnap.svg", "probe": "http://127.0.0.1:8095/"},
+    {"id": "pihole", "name": "Pi-hole", "desc": "DNS ad blocking", "icon": "pi-hole.svg", "probe": "http://127.0.0.1:8089/admin/", "path": "/admin"},
+    {"id": "librespeed", "name": "LibreSpeed", "desc": "Browser speed test", "icon": "librespeed.svg", "probe": "http://127.0.0.1:3006/"},
+    {"id": "speedtest-tracker", "name": "Speedtest Tracker", "desc": "Internet speed over time", "icon": "speedtest-tracker.png", "probe": "http://127.0.0.1:8082/api/healthcheck"},
+    {"id": "qbittorrent", "name": "qBittorrent", "desc": "Seeding", "icon": "qbittorrent.svg", "probe": "http://127.0.0.1:8180/"},
+    {"id": "ollama", "name": "Ollama", "desc": "Local models", "icon": "ollama.svg", "probe": "http://gpu-box:11434/api/version", "folder": "gpu"},
+    {"id": "comfyui", "name": "ComfyUI", "desc": "Image generation", "icon": "comfyui.svg", "probe": "http://gpu-box:8188/system_stats", "folder": "gpu"},
+    {"id": "speaches", "name": "Speaches", "desc": "Speech to text", "icon": "speaches.svg", "probe": "http://gpu-box:8000/health", "folder": "gpu"},
+    {"id": "swarmui", "name": "SwarmUI", "desc": "Image generation", "icon": "swarmui.png", "probe": "http://gpu-box:7801/", "folder": "gpu"}
+  ],
+  "widgets": [
+    {"type": "speedtest-tracker", "url": "http://127.0.0.1:8082"},
+    {"type": "immich", "title": "Photos", "url": "http://127.0.0.1:2283"},
+    {"type": "pihole", "url": "http://127.0.0.1:8089"},
+    {"type": "beszel", "system": "server", "url": "http://127.0.0.1:8090"}
+  ]
+}

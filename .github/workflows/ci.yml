@@ -1,0 +1,28 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm test
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -t ctos .
+      - name: Start it with the example settings
+        run: |
+          docker run -d --name ctos --network host -v "$PWD/example:/config:ro" ctos
+          for i in $(seq 20); do curl -fsS http://127.0.0.1:3090/healthz && break; sleep 1; done
+          curl -fsS http://127.0.0.1:3090/ | grep -q '<title>ctOS</title>' || { docker logs ctos; exit 1; }

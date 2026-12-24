@@ -1,0 +1,16 @@
+{
+  "name": "ctos",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A desktop for your homelab: every app, its status and its live numbers on one page.",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node dev/demo.js",
+    "test": "node --test"
+  },
+  "license": "MIT"
+}
