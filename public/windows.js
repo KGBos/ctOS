@@ -63,6 +63,7 @@ export class Windows {
     };
     const w = { id, el, min: false, max: false, snap: null, ...this.start(c), ...box };
     if (w.snap !== 'left' && w.snap !== 'right') w.snap = null;
+    if (w.max) w.snap = null;
     if (c.href) {
       const a = document.createElement('a');
       Object.assign(a, { href: c.href, target: '_blank', rel: 'noopener', title: 'Open in a new tab' });
@@ -92,15 +93,17 @@ export class Windows {
     bar.addEventListener('dblclick', (e) => !e.target.closest('button,a') && this.fill(w));
     this.drag(bar, w, (dx, dy, from, e) => {
       if (w.max) return null;
-      if (w.snap && (Math.abs(dx) > 6 || Math.abs(dy) > 6)) {
+      if (w.snap) {
+        if (Math.abs(dx) <= 6 && Math.abs(dy) <= 6) return null;
+        const half = Math.floor(this.area().w / 2);
+        from.x = w.snap === 'right' ? half : 0;
+        from.y = 0;
         w.snap = null;
         w.el.classList.remove('snapped');
       }
-      if (!w.snap) {
-        const a = this.area();
-        w.x = clamp(from.x + dx, 120 - w.w, a.w - 120);
-        w.y = clamp(from.y + dy, 0, a.h - 60);
-      }
+      const a = this.area();
+      w.x = clamp(from.x + dx, 120 - w.w, a.w - 120);
+      w.y = clamp(from.y + dy, 0, a.h - 60);
       const edge = e.clientX <= 24 ? 'left' : e.clientX >= innerWidth - 24 ? 'right' : null;
       this.previewSnap(edge);
       return edge;

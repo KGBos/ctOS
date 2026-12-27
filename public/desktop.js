@@ -319,7 +319,8 @@ function winFace(id) {
   if (app) return img(app);
   const folder = folderOf(id);
   if (folder) return el('span', { className: 'tile folder' }, ...inside(folder.id).slice(0, 4).map(img));
-  return svg('svg', { viewBox: '0 0 26 26', fill: '#1f4fff', 'aria-hidden': 'true' }, svg('path', { d: 'M3 22V14h5v8zM10.5 22V8h5v14zM18 22V3h5v19z' }));
+  if (id === 'status') return svg('svg', { viewBox: '0 0 26 26', fill: '#1f4fff', 'aria-hidden': 'true' }, svg('path', { d: 'M3 22V14h5v8zM10.5 22V8h5v14zM18 22V3h5v19z' }));
+  return el('img', { src: '/icons/site.svg', alt: '' });
 }
 function drawHits() {
   const input = $('q');
@@ -384,7 +385,7 @@ addEventListener('keydown', (e) => {
   if ((e.key === '/' && !typing) || (e.key === 'k' && (e.metaKey || e.ctrlKey))) {
     e.preventDefault();
     $('q').focus();
-  } else if (e.altKey && e.key.toLowerCase() === 'd' && !typing) {
+  } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyD' && !typing) {
     e.preventDefault();
     wins.hideAll();
   }
