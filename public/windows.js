@@ -68,6 +68,7 @@ export class Windows {
       a.append(icon('M9 2h5v5M14 2 7.500 8.500M12 9.500V14H2V4h4.500'));
       bar.append(a);
     }
+    if (c.reload) button('Reload', 'M13.5 8a5.5 5.5 0 1 1-1.3-3.6M13.5 2.5v3h-3', () => c.reload());
     button('Minimise', 'M3 8h10', () => this.hide(w), 'wide-only');
     button('Fill the screen', 'M3 3h10v10H3z', () => this.fill(w), 'wide-only');
     button('Close', 'M3 3l10 10M13 3 3 13', () => this.close(id));

@@ -47,13 +47,14 @@ export async function start({
   every = 60e3,
 } = {}) {
   if (configDir) configDir = resolve(configDir);
-  const config = given ?? (await loadConfig(configDir, process.env));
-  const about = config.about && (await readFile(join(configDir, 'about.html'), 'utf8'));
-  const types = await loadTypes(join(ROOT, 'widgets'), join(configDir, 'widgets'));
+  let config = given ?? (await loadConfig(configDir, process.env));
+  let about = config.about && (await readFile(join(configDir, 'about.html'), 'utf8'));
+  let types = await loadTypes(join(ROOT, 'widgets'), join(configDir, 'widgets'));
   const store = await new Store(dataFile).load();
-  const status = new StatusWatcher(config.apps, store);
-  const widgets = new WidgetRunner(buildWidgets(config.widgets, types), store, { secretsDir });
-  const settings = { server: config.server, domain: config.domain, search: config.search, about: config.about, folders: config.folders };
+  let status = new StatusWatcher(config.apps, store);
+  let widgets = new WidgetRunner(buildWidgets(config.widgets, types), store, { secretsDir });
+  let settings = { server: config.server, domain: config.domain, search: config.search, about: config.about, folders: config.folders };
+  let lastFresh = 0;
 
   const send = (req, res, code, type, body, extra) => {
     res.writeHead(code, { ...HEADERS, 'content-type': type, 'cache-control': 'no-cache', ...extra });
@@ -63,14 +64,20 @@ export async function start({
   const server = createServer(async (req, res) => {
     try {
       if (req.method !== 'GET' && req.method !== 'HEAD') return send(req, res, 405, TYPES['.txt'], 'Read only\n', { allow: 'GET, HEAD' });
+      let url;
       let path;
       try {
-        path = normalize(decodeURIComponent(new URL(req.url, 'http://site').pathname));
+        url = new URL(req.url, 'http://site');
+        path = normalize(decodeURIComponent(url.pathname));
       } catch {
         return send(req, res, 400, TYPES['.txt'], 'Bad address\n');
       }
       if (path === '/healthz') return send(req, res, 200, TYPES['.txt'], 'ok\n');
       if (path === '/api/state') {
+        if (url.searchParams.get('fresh') === '1' && Date.now() - lastFresh >= 5000) {
+          lastFresh = Date.now();
+          await Promise.all([status.checkAll(), widgets.refreshAll()]);
+        }
         const body = JSON.stringify({ now: Date.now(), ...settings, apps: status.snapshot(), widgets: widgets.snapshot() });
         return send(req, res, 200, 'application/json', body, { 'cache-control': 'no-store' });
       }
@@ -110,6 +117,26 @@ export async function start({
     setInterval(() => status.checkFrames(), 10 * every),
     setInterval(() => store.save(), 5 * every),
   ];
+  const reload = async () => {
+    const nextConfig = await loadConfig(configDir, process.env);
+    const nextAbout = nextConfig.about && (await readFile(join(configDir, 'about.html'), 'utf8'));
+    const nextTypes = await loadTypes(join(ROOT, 'widgets'), join(configDir, 'widgets'));
+    const nextWidgets = new WidgetRunner(buildWidgets(nextConfig.widgets, nextTypes), store, { secretsDir });
+    const nextStatus = new StatusWatcher(nextConfig.apps, store);
+    for (const [id, prev] of status.now) if (nextStatus.now.has(id)) nextStatus.now.set(id, prev);
+    for (const [id, prev] of widgets.state) if (nextWidgets.state.has(id)) nextWidgets.state.set(id, prev);
+    for (const [id, prev] of widgets.memory) if (nextWidgets.memory.has(id)) nextWidgets.memory.set(id, prev);
+    widgets.stop();
+    config = nextConfig;
+    about = nextAbout;
+    types = nextTypes;
+    status = nextStatus;
+    widgets = nextWidgets;
+    settings = { server: config.server, domain: config.domain, search: config.search, about: config.about, folders: config.folders };
+    widgets.start();
+    await Promise.all([status.checkAll(), status.checkFrames(), widgets.refreshAll()]);
+    await store.save();
+  };
   const stop = async () => {
     timers.forEach(clearInterval);
     widgets.stop();
@@ -117,7 +144,7 @@ export async function start({
     await new Promise((ok) => server.close(ok));
     await store.save();
   };
-  return { server, status, widgets, store, first, stop, port: server.address().port };
+  return { server, get status() { return status; }, get widgets() { return widgets; }, store, first, reload, stop, port: server.address().port };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -130,5 +157,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     secretsDir: env.SECRETS_DIR ?? '/run/secrets/ctos',
   });
   console.log(`Listening on http://${env.HOST ?? '127.0.0.1'}:${site.port}`);
+  process.on('SIGHUP', () => site.reload().then(() => console.log('Reloaded config'), (err) => console.warn(`Reload failed: ${err.message}`)));
   for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => site.stop().then(() => process.exit(0)));
 }

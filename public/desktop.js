@@ -193,11 +193,16 @@ function summary() {
       : `${apps.length - down.length} of ${apps.length} apps are up. ${new Intl.ListFormat('en').format(down.map((a) => a.name))} ${down.length === 1 ? 'is' : 'are'} down.`,
   };
 }
-const word = (a) => (a.up === null ? 'Checking' : a.up ? `${a.ms} ms` : optional(a) ? 'Off' : 'Down');
+const age = (ms) => {
+  const m = Math.max(0, Math.floor(ms / 60e3));
+  return m < 1 ? '<1m' : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.floor(m / 1440)}d`;
+};
+const word = (a) => (a.up === null ? 'Checking' : a.up ? `${a.ms} ms` : optional(a) ? 'Off' : a.since ? `Down ${age(state.now - a.since)}` : 'Down');
 
 const PANELS = {
   status: {
     title: 'System status', width: 560, height: 640,
+    reload: () => refresh(true),
     draw(host) {
       const s = summary();
       const apps = counted().sort((a, b) => (a.up === false ? 0 : 1) - (b.up === false ? 0 : 1));
@@ -215,6 +220,7 @@ const PANELS = {
 function folderPanel(f) {
   return {
     title: f.name, width: 560, height: 600,
+    reload: () => refresh(true),
     draw(host) {
       const list = inside(f.id);
       const on = list.filter((a) => a.up).length;
@@ -239,7 +245,10 @@ const wins = new Windows($('windows'), {
   changed: () => state && drawDock(),
   content(id) {
     const panel = panelFor(id);
-    if (panel?.src) return { ...panel, node: el('iframe', { src: panel.src, title: panel.title }) };
+    if (panel?.src) {
+      const node = el('iframe', { src: panel.src, title: panel.title });
+      return { ...panel, reload: () => { node.src = panel.src; }, node };
+    }
     if (panel) {
       const node = el('div', { className: 'panel', tabIndex: 0, 'data-panel': id });
       panel.draw(node);
@@ -251,7 +260,7 @@ const wins = new Windows($('windows'), {
     // Everything an app needs, except steering this page to another address.
     node.setAttribute('sandbox', 'allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals');
     node.setAttribute('allow', 'fullscreen; clipboard-read; clipboard-write; camera; microphone');
-    return { title: app.name, icon: `/icons/${app.icon}`, href: urlOf(app), node };
+    return { title: app.name, icon: `/icons/${app.icon}`, href: urlOf(app), reload: () => { node.src = urlOf(app); }, node };
   },
 });
 
@@ -330,10 +339,10 @@ function draw() {
   }
 }
 let timer;
-async function refresh() {
+async function refresh(fresh = false) {
   clearTimeout(timer);
   try {
-    const res = await fetch('/api/state', { signal: AbortSignal.timeout(10e3) });
+    const res = await fetch(fresh ? '/api/state?fresh=1' : '/api/state', { signal: AbortSignal.timeout(10e3) });
     if (!res.ok) throw new Error(String(res.status));
     const first = !state;
     state = await res.json();

@@ -21,7 +21,7 @@ export class StatusWatcher {
     this.store = store;
     this.timeout = timeout;
     this.fetch = f;
-    this.now = new Map(apps.map((a) => [a.id, { up: null, ms: null, fails: 0, frame: null }]));
+    this.now = new Map(apps.map((a) => [a.id, { up: null, ms: null, fails: 0, frame: null, since: null }]));
     for (const id of Object.keys(store.data.status)) if (!this.now.has(id)) delete store.data.status[id];
   }
 
@@ -46,6 +46,7 @@ export class StatusWatcher {
     // One missed check is noise. Two in a row is down. The first check decides at once.
     if (ok) s.up = true;
     else if (s.up === null || s.fails >= 2) s.up = false;
+    if (s.up !== prevUp) s.since = at;
 
     const slot = Math.floor(at / BUCKET);
     const log = (this.store.data.status[app.id] ??= {});
@@ -107,8 +108,8 @@ export class StatusWatcher {
 
   snapshot() {
     return this.apps.map(({ id, name, desc, icon, url, path, folder, dock }) => {
-      const { up, ms, frame } = this.now.get(id);
-      return { id, name, desc, icon, url, path, folder, dock, up, ms, frame, history: this.history(id) };
+      const { up, ms, frame, since } = this.now.get(id);
+      return { id, name, desc, icon, url, path, folder, dock, up, ms, frame, since, history: this.history(id) };
     });
   }
 }
