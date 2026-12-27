@@ -321,6 +321,29 @@ test('speedtest-tracker handles failed tests and invalid dates', async () => {
   assert.equal(pts[0][1], 500);
 });
 
+test('overlapping check() calls for the same app are skipped while in flight', async () => {
+  const app = { id: 'a', probe: 'http://a/', path: '/' };
+  let release;
+  let calls = 0;
+  let fail = false;
+  const w = new StatusWatcher([app], empty(), {
+    fetch: () => {
+      calls++;
+      if (!fail) return Promise.resolve(new Response('ok'));
+      return new Promise((_, reject) => { release = () => reject(new Error('timeout')); });
+    },
+  });
+  await w.check(app, 1000);
+  assert.equal(w.snapshot()[0].up, true);
+  fail = true;
+  const p1 = w.check(app, 2000);
+  const p2 = w.check(app, 2001);
+  release();
+  await Promise.all([p1, p2]);
+  assert.equal(calls, 2); // 1 initial up + 1 in-flight miss (second overlapping call skipped)
+  assert.equal(w.snapshot()[0].up, true); // Still up after 1 miss (debounce preserved)
+});
+
 test('status tracks when an app entered its current up/down state', async () => {
   const app = { id: 'a', probe: 'http://a/', path: '/' };
   let ok = true;
@@ -399,6 +422,13 @@ test('reload picks up config changes, preserves app state, and rejects invalid e
     await assert.rejects(() => own.reload());
     assert.match(await (await fetch(at)).text(), /<title>Two<\/title>/);
     assert.deepEqual((await (await fetch(`${at}/api/state`)).json()).apps.map((a) => a.id), ['a', 'b']);
+
+    // Changing an app's probe resets cached frame state; subsequent reload still works after a failure.
+    own.status.now.get('a').frame = true;
+    await writeCfg({ name: 'Three', apps: [{ ...appA, probe: 'http://127.0.0.1:2/' }, appB] });
+    await own.reload();
+    assert.match(await (await fetch(at)).text(), /<title>Three<\/title>/);
+    assert.equal(own.status.now.get('a').frame, null);
   } finally {
     await own.stop();
   }

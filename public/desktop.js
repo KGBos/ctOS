@@ -197,7 +197,7 @@ const age = (ms) => {
   const m = Math.max(0, Math.floor(ms / 60e3));
   return m < 1 ? '<1m' : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.floor(m / 1440)}d`;
 };
-const word = (a) => (a.up === null ? 'Checking' : a.up ? `${a.ms} ms` : optional(a) ? 'Off' : a.since ? `Down ${age(state.now - a.since)}` : 'Down');
+const word = (a) => (a.up === null ? 'Checking' : a.up ? `${a.ms} ms` : optional(a) ? 'Off' : a.since != null ? `Down ${age(state.now - a.since)}` : 'Down');
 
 const PANELS = {
   status: {
@@ -241,13 +241,22 @@ function panelFor(id) {
   return folder ? folderPanel(folder) : null;
 }
 
+function reloadFrame(node, src) {
+  if (!src.includes('#')) {
+    node.src = src;
+    return;
+  }
+  node.src = 'about:blank';
+  setTimeout(() => { node.src = src; }, 0);
+}
+
 const wins = new Windows($('windows'), {
   changed: () => state && drawDock(),
   content(id) {
     const panel = panelFor(id);
     if (panel?.src) {
       const node = el('iframe', { src: panel.src, title: panel.title });
-      return { ...panel, reload: () => { node.src = panel.src; }, node };
+      return { ...panel, reload: () => reloadFrame(node, panel.src), node };
     }
     if (panel) {
       const node = el('div', { className: 'panel', tabIndex: 0, 'data-panel': id });
@@ -260,7 +269,7 @@ const wins = new Windows($('windows'), {
     // Everything an app needs, except steering this page to another address.
     node.setAttribute('sandbox', 'allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals');
     node.setAttribute('allow', 'fullscreen; clipboard-read; clipboard-write; camera; microphone');
-    return { title: app.name, icon: `/icons/${app.icon}`, href: urlOf(app), reload: () => { node.src = urlOf(app); }, node };
+    return { title: app.name, icon: `/icons/${app.icon}`, href: urlOf(app), reload: () => reloadFrame(node, urlOf(app)), node };
   },
 });
 
@@ -342,7 +351,7 @@ let timer;
 async function refresh(fresh = false) {
   clearTimeout(timer);
   try {
-    const res = await fetch(fresh ? '/api/state?fresh=1' : '/api/state', { signal: AbortSignal.timeout(10e3) });
+    const res = await fetch(fresh ? '/api/state?fresh=1' : '/api/state', { signal: AbortSignal.timeout(fresh ? 20e3 : 10e3) });
     if (!res.ok) throw new Error(String(res.status));
     const first = !state;
     state = await res.json();
@@ -354,6 +363,7 @@ async function refresh(fresh = false) {
     if (state) draw();
     else $('summary').textContent = 'Can’t reach the server';
   }
+  clearTimeout(timer);
   const starting = !state || state.apps.some((a) => a.up === null);
   if (!document.hidden) timer = setTimeout(refresh, lost || starting ? 4000 : 30e3);
 }

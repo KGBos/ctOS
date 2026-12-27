@@ -22,6 +22,7 @@ export class StatusWatcher {
     this.timeout = timeout;
     this.fetch = f;
     this.now = new Map(apps.map((a) => [a.id, { up: null, ms: null, fails: 0, frame: null, since: null }]));
+    this.busy = new Set();
     for (const id of Object.keys(store.data.status)) if (!this.now.has(id)) delete store.data.status[id];
   }
 
@@ -32,29 +33,35 @@ export class StatusWatcher {
   }
 
   async check(app, at = Date.now()) {
-    const s = this.now.get(app.id);
-    const prevUp = s.up;
-    const started = performance.now();
-    let ok = false;
+    if (this.busy.has(app.id)) return;
+    this.busy.add(app.id);
     try {
-      ok = isUp((await this.request(app.probe)).status);
-    } catch {
-      // Refused, timed out or no such host: all mean "not answering".
+      const s = this.now.get(app.id);
+      const started = performance.now();
+      let ok = false;
+      try {
+        ok = isUp((await this.request(app.probe)).status);
+      } catch {
+        // Refused, timed out or no such host: all mean "not answering".
+      }
+      const prevUp = s.up;
+      s.ms = ok ? Math.round(performance.now() - started) : null;
+      s.fails = ok ? 0 : s.fails + 1;
+      // One missed check is noise. Two in a row is down. The first check decides at once.
+      if (ok) s.up = true;
+      else if (s.up === null || s.fails >= 2) s.up = false;
+      if (s.up !== prevUp) s.since = at;
+
+      const slot = Math.floor(at / BUCKET);
+      const log = (this.store.data.status[app.id] ??= {});
+      if (!s.up) log[slot] = 0;
+      else log[slot] ??= 1;
+      for (const key of Object.keys(log)) if (Number(key) <= slot - BUCKETS) delete log[key];
+
+      if (ok && prevUp === false && s.frame === null) await this.checkFrame(app);
+    } finally {
+      this.busy.delete(app.id);
     }
-    s.ms = ok ? Math.round(performance.now() - started) : null;
-    s.fails = ok ? 0 : s.fails + 1;
-    // One missed check is noise. Two in a row is down. The first check decides at once.
-    if (ok) s.up = true;
-    else if (s.up === null || s.fails >= 2) s.up = false;
-    if (s.up !== prevUp) s.since = at;
-
-    const slot = Math.floor(at / BUCKET);
-    const log = (this.store.data.status[app.id] ??= {});
-    if (!s.up) log[slot] = 0;
-    else log[slot] ??= 1;
-    for (const key of Object.keys(log)) if (Number(key) <= slot - BUCKETS) delete log[key];
-
-    if (ok && prevUp === false && s.frame === null) await this.checkFrame(app);
   }
 
   /** Looks at the page people actually open, following redirects within the app. */

@@ -16,7 +16,7 @@ const icon = (d) => {
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(n, Math.max(lo, hi)));
 
 export class Windows {
-  /** content(id) returns { title, icon?, href?, node, width?, height? } or null. */
+  /** content(id) returns { title, icon?, href?, reload?, node, width?, height? } or null. */
   constructor(layer, { content, changed }) {
     this.layer = layer;
     this.content = content;
