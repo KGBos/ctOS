@@ -70,6 +70,7 @@ globalThis.Image = class extends FakeElement { constructor() { super('img'); } }
 globalThis.matchMedia = () => ({ matches: false });
 globalThis.addEventListener = () => {};
 globalThis.scrollY = 0;
+globalThis.innerWidth = 1400;
 globalThis.innerHeight = 900;
 globalThis.localStorage = {
   getItem: (k) => (storage.has(k) ? storage.get(k) : null),
@@ -165,4 +166,68 @@ test('reload button renders only when content provides reload()', () => {
   assert.equal(reloadBtn2.length, 0);
   reloadBtn1[0].dispatch('click');
   assert.deepEqual(reloads, ['withReload']);
+});
+
+test('snap tiles left/right, toggles off, clears on fill, and sanitizes on restore', () => {
+  const { wins } = makeWins();
+  const w = wins.open('a');
+  wins.snap(w, 'left');
+  assert.equal(w.snap, 'left');
+  assert.equal(w.el.classList.contains('snapped'), true);
+  assert.equal(w.el.style.left, '0px');
+  assert.equal(w.el.style.width, '700px');
+
+  wins.snap(w, 'right');
+  assert.equal(w.snap, 'right');
+  assert.equal(w.el.style.left, '700px');
+
+  wins.snap(w, 'right');
+  assert.equal(w.snap, null);
+  assert.equal(w.el.classList.contains('snapped'), false);
+
+  wins.snap(w, 'left');
+  wins.fill(w);
+  assert.equal(w.max, true);
+  assert.equal(w.snap, null);
+
+  wins.fill(w);
+  wins.snap(w, 'right');
+  const restored = makeWins({}, false);
+  assert.equal(restored.wins.restore(), true);
+  assert.equal(restored.wins.list.get('a').snap, 'right');
+
+  storage.set('windows.v1', JSON.stringify([{ id: 'b', x: 10, y: 20, w: 400, h: 300, snap: 'diagonal' }]));
+  const sanitized = makeWins({}, false);
+  assert.equal(sanitized.wins.restore(), true);
+  assert.equal(sanitized.wins.list.get('b').snap, null);
+});
+
+test('keyboard shortcuts snap, maximize, and close focused windows', () => {
+  const { wins } = makeWins();
+  const w = wins.open('a');
+  w.el.dispatch('keydown', { altKey: true, key: 'ArrowLeft' });
+  assert.equal(w.snap, 'left');
+  w.el.dispatch('keydown', { altKey: true, key: 'ArrowRight' });
+  assert.equal(w.snap, 'right');
+  w.el.dispatch('keydown', { altKey: true, key: 'ArrowUp' });
+  assert.equal(w.max, true);
+  assert.equal(w.snap, null);
+  w.el.dispatch('keydown', { key: 'Escape' });
+  assert.equal(wins.list.has('a'), false);
+});
+
+test('hideAll minimises all windows and closeAll removes them', () => {
+  const { wins, layer } = makeWins();
+  const a = wins.open('a');
+  const b = wins.open('b');
+  wins.hideAll();
+  assert.equal(a.min, true);
+  assert.equal(b.min, true);
+  assert.equal(a.el.hidden, true);
+  assert.equal(b.el.hidden, true);
+  assert.equal(wins.front(), undefined);
+
+  wins.closeAll();
+  assert.equal(wins.list.size, 0);
+  assert.equal(layer.children.length, 0);
 });

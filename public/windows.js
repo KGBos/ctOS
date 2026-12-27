@@ -24,6 +24,7 @@ export class Windows {
     this.list = new Map();
     this.z = 1;
     this.phone = matchMedia('(max-width:760px)');
+    this.snapPreview = null;
     addEventListener('resize', () => this.list.forEach((w) => this.place(w)));
   }
 
@@ -60,7 +61,8 @@ export class Windows {
       b.addEventListener('click', run);
       bar.append(b);
     };
-    const w = { id, el, min: false, max: false, ...this.start(c), ...box };
+    const w = { id, el, min: false, max: false, snap: null, ...this.start(c), ...box };
+    if (w.snap !== 'left' && w.snap !== 'right') w.snap = null;
     if (c.href) {
       const a = document.createElement('a');
       Object.assign(a, { href: c.href, target: '_blank', rel: 'noopener', title: 'Open in a new tab' });
@@ -81,13 +83,36 @@ export class Windows {
     const grip = Object.assign(document.createElement('div'), { className: 'grip' });
     el.append(bar, body, grip);
     el.addEventListener('pointerdown', () => this.show(w), true);
-    el.addEventListener('keydown', (e) => e.key === 'Escape' && this.close(id));
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') this.close(id);
+      else if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); this.snap(w, 'left'); }
+      else if (e.altKey && e.key === 'ArrowRight') { e.preventDefault(); this.snap(w, 'right'); }
+      else if (e.altKey && e.key === 'ArrowUp') { e.preventDefault(); this.fill(w); }
+    });
     bar.addEventListener('dblclick', (e) => !e.target.closest('button,a') && this.fill(w));
-    this.drag(bar, w, (dx, dy, from) => {
-      if (w.max) return;
-      const a = this.area();
-      w.x = clamp(from.x + dx, 120 - w.w, a.w - 120);
-      w.y = clamp(from.y + dy, 0, a.h - 60);
+    this.drag(bar, w, (dx, dy, from, e) => {
+      if (w.max) return null;
+      if (w.snap && (Math.abs(dx) > 6 || Math.abs(dy) > 6)) {
+        w.snap = null;
+        w.el.classList.remove('snapped');
+      }
+      if (!w.snap) {
+        const a = this.area();
+        w.x = clamp(from.x + dx, 120 - w.w, a.w - 120);
+        w.y = clamp(from.y + dy, 0, a.h - 60);
+      }
+      const edge = e.clientX <= 24 ? 'left' : e.clientX >= innerWidth - 24 ? 'right' : null;
+      this.previewSnap(edge);
+      return edge;
+    }, (edge) => {
+      this.previewSnap(null);
+      if (edge) {
+        w.snap = edge;
+        w.max = false;
+        this.update();
+      } else {
+        this.save();
+      }
     });
     this.drag(grip, w, (dx, dy, from) => {
       w.w = Math.max(MIN_W, from.w + dx);
@@ -111,21 +136,42 @@ export class Windows {
     return { w, h, x: left + n * STEP, y: 26 + n * STEP };
   }
 
-  drag(handle, w, move) {
+  previewSnap(side) {
+    if (!side) {
+      if (this.snapPreview) this.snapPreview.hidden = true;
+      return;
+    }
+    if (!this.snapPreview) {
+      this.snapPreview = Object.assign(document.createElement('div'), { className: 'snap-preview', hidden: true });
+      this.layer.append(this.snapPreview);
+    }
+    const a = this.area();
+    const half = Math.floor(a.w / 2);
+    const s = this.snapPreview.style;
+    s.left = side === 'left' ? '0px' : `${half}px`;
+    s.top = '0px';
+    s.width = `${side === 'left' ? half : a.w - half}px`;
+    s.height = `${a.h - DOCK}px`;
+    this.snapPreview.hidden = false;
+  }
+
+  drag(handle, w, move, finish) {
     handle.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 || e.target.closest('button,a') || this.phone.matches) return;
       e.preventDefault();
       const from = { ...w };
+      let last;
       handle.setPointerCapture(e.pointerId);
       document.body.classList.add('moving');
       const onMove = (m) => {
-        move(m.clientX - e.clientX, m.clientY - e.clientY, from);
+        last = move(m.clientX - e.clientX, m.clientY - e.clientY, from, m);
         this.place(w);
       };
       const end = () => {
         handle.removeEventListener('pointermove', onMove);
         document.body.classList.remove('moving');
-        this.save();
+        if (finish) finish(last);
+        else this.save();
       };
       handle.addEventListener('pointermove', onMove);
       handle.addEventListener('lostpointercapture', end, { once: true });
@@ -135,10 +181,16 @@ export class Windows {
   place(w) {
     const a = this.area();
     const s = w.el.style;
+    const half = Math.floor(a.w / 2);
     w.el.classList.toggle('max', w.max);
+    w.el.classList.toggle('snapped', Boolean(w.snap));
     const box = w.max
       ? { x: 0, y: 0, w: a.w, h: a.h - DOCK }
-      : { x: clamp(w.x, 120 - w.w, a.w - 120), y: clamp(w.y, 0, a.h - 60), w: Math.min(w.w, a.w), h: Math.min(w.h, a.h) };
+      : w.snap === 'left'
+        ? { x: 0, y: 0, w: half, h: a.h - DOCK }
+        : w.snap === 'right'
+          ? { x: half, y: 0, w: a.w - half, h: a.h - DOCK }
+          : { x: clamp(w.x, 120 - w.w, a.w - 120), y: clamp(w.y, 0, a.h - 60), w: Math.min(w.w, a.w), h: Math.min(w.h, a.h) };
     s.left = `${box.x}px`;
     s.top = `${box.y}px`;
     s.width = `${box.w}px`;
@@ -166,6 +218,28 @@ export class Windows {
 
   fill(w) {
     w.max = !w.max;
+    if (w.max) w.snap = null;
+    this.update();
+  }
+
+  snap(w, side) {
+    if (side !== 'left' && side !== 'right') return;
+    w.snap = w.snap === side ? null : side;
+    if (w.snap) w.max = false;
+    this.update();
+  }
+
+  hideAll() {
+    for (const w of this.list.values()) {
+      w.min = true;
+      w.el.hidden = true;
+    }
+    this.update();
+  }
+
+  closeAll() {
+    for (const w of this.list.values()) w.el.remove();
+    this.list.clear();
     this.update();
   }
 
@@ -195,7 +269,7 @@ export class Windows {
 
   save() {
     if (this.phone.matches || this.restoring) return;
-    const out = [...this.list.values()].sort((a, b) => a.z - b.z).map(({ id, x, y, w, h, min, max }) => ({ id, x, y, w, h, min, max }));
+    const out = [...this.list.values()].sort((a, b) => a.z - b.z).map(({ id, x, y, w, h, min, max, snap }) => ({ id, x, y, w, h, min, max, snap }));
     try {
       localStorage.setItem(SAVE, JSON.stringify(out));
     } catch {

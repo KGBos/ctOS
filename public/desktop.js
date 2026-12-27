@@ -99,11 +99,21 @@ function drawDock() {
     const face = folder ? folderIcon(folder) : id === 'status' ? barsIcon() : el('span', { className: 'tile' }, el('img', { src: '/icons/site.svg', alt: '' }));
     return panelButton(id, { className: mark, title: label, 'aria-label': label, onclick: () => wins.toggle(id) }, face);
   };
-  render($('dock'), [pinned.map((a) => [a.id, a.up === false, a.frame, isOpen(a.id)]), extra, isOpen('status')], () => [
+  const hasWins = wins.list.size > 0;
+  const utilBtn = (label, d, run) =>
+    el('button', { type: 'button', className: 'wide-only', title: label, 'aria-label': label, onclick: run },
+      el('span', { className: 'tile util' },
+        svg('svg', { width: 22, height: 22, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'aria-hidden': 'true' }, svg('path', { d }))));
+  render($('dock'), [pinned.map((a) => [a.id, a.up === false, a.frame, isOpen(a.id)]), extra, isOpen('status'), hasWins], () => [
     item('status'),
     ...pinned.map((a) => item(a.id)),
     ...(extra.length ? [el('hr')] : []),
     ...extra.map(item),
+    ...(hasWins ? [
+      el('hr', { className: 'wide-only' }),
+      utilBtn('Minimise all windows', 'M3 10h10M3 6h10', () => wins.hideAll()),
+      utilBtn('Close all windows', 'M4 4l8 8M12 4l-8 8', () => wins.closeAll()),
+    ] : []),
   ]);
 }
 
@@ -273,22 +283,67 @@ const wins = new Windows($('windows'), {
   },
 });
 
+// ---- Status-flip notifications ----
+const seenUp = new Map();
+function toast(text, kind, run) {
+  const host = $('toasts');
+  if (!host) return;
+  const pill = el('button', { type: 'button', className: `toast glass ${kind}`, textContent: text });
+  const remove = () => pill.remove();
+  const id = setTimeout(remove, 6000);
+  pill.addEventListener('click', () => { clearTimeout(id); remove(); run?.(); });
+  host.append(pill);
+  while (host.children.length > 3) host.firstElementChild.remove();
+}
+function notifyChanges() {
+  const seed = seenUp.size === 0;
+  const live = new Set();
+  for (const a of state.apps) {
+    live.add(a.id);
+    if (a.up === null) continue;
+    const prev = seenUp.get(a.id);
+    if (!seed && prev !== undefined && prev !== a.up) {
+      if (a.up) toast(`${a.name} is now up`, 'good', () => launch(a));
+      else toast(optional(a) ? `${a.name} is now off` : `${a.name} went down`, optional(a) ? 'info' : 'bad', () => wins.open('status'));
+    }
+    seenUp.set(a.id, a.up);
+  }
+  for (const id of seenUp.keys()) if (!live.has(id)) seenUp.delete(id);
+}
+
 // ---- Search ----
 let hits = [];
 let picked = 0;
+function winFace(id) {
+  const app = byId(id);
+  if (app) return img(app);
+  const folder = folderOf(id);
+  if (folder) return el('span', { className: 'tile folder' }, ...inside(folder.id).slice(0, 4).map(img));
+  return svg('svg', { viewBox: '0 0 26 26', fill: '#1f4fff', 'aria-hidden': 'true' }, svg('path', { d: 'M3 22V14h5v8zM10.5 22V8h5v14zM18 22V3h5v19z' }));
+}
 function drawHits() {
   const input = $('q');
   const q = input.value.trim().toLowerCase();
   const list = $('hits');
   const words = input.value.trim();
   hits = [];
-  if (q && state) {
+  if (!q && state && wins.list.size) {
+    hits = [...wins.list.values()].sort((a, b) => b.z - a.z).slice(0, 6).map((w) => {
+      const app = byId(w.id);
+      const label = app?.name ?? panelFor(w.id)?.title ?? w.id;
+      return { label, note: w.min ? 'Minimised' : 'Open', face: winFace(w.id), run: () => wins.open(w.id) };
+    });
+  } else if (q && state) {
     const score = (a) => {
       const name = a.name.toLowerCase();
       return name.startsWith(q) ? 0 : name.split(/[\s-]+/).some((p) => p.startsWith(q)) ? 1 : name.includes(q) ? 2 : a.desc.toLowerCase().includes(q) ? 3 : 9;
     };
     hits = state.apps.map((a) => [score(a), a]).filter(([s]) => s < 9).sort((a, b) => a[0] - b[0]).slice(0, 6)
-      .map(([, a]) => ({ label: a.name, note: a.up === false ? word(a) : a.desc, face: img(a), run: () => launch(a) }));
+      .map(([, a]) => {
+        const w = wins.list.get(a.id);
+        const note = a.up === false ? word(a) : w ? (w.min ? 'Minimised' : 'Open') : a.desc;
+        return { label: a.name, note, face: img(a), run: () => launch(a) };
+      });
     hits.push({
       label: `Search the web for “${words}”`, note: '',
       face: svg('svg', { viewBox: '0 0 26 26', fill: 'none', stroke: '#1f4fff', 'stroke-width': 2.6, 'stroke-linecap': 'round' }, svg('path', { d: 'M17.500 17.500 23 23M19 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0z' })),
@@ -329,6 +384,9 @@ addEventListener('keydown', (e) => {
   if ((e.key === '/' && !typing) || (e.key === 'k' && (e.metaKey || e.ctrlKey))) {
     e.preventDefault();
     $('q').focus();
+  } else if (e.altKey && e.key.toLowerCase() === 'd' && !typing) {
+    e.preventDefault();
+    wins.hideAll();
   }
 });
 
@@ -356,6 +414,7 @@ async function refresh(fresh = false) {
     const first = !state;
     state = await res.json();
     lost = false;
+    notifyChanges();
     draw();
     if (first && !wins.restore() && innerWidth > 1240) wins.open('status', {});
   } catch {
