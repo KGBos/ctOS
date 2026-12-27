@@ -1,0 +1,168 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+class FakeClassList {
+  constructor() { this.set = new Set(); }
+  add(...names) { names.forEach((n) => this.set.add(n)); }
+  remove(...names) { names.forEach((n) => this.set.delete(n)); }
+  toggle(name, force) {
+    const on = force === undefined ? !this.set.has(name) : Boolean(force);
+    if (on) this.set.add(name);
+    else this.set.delete(name);
+    return on;
+  }
+  contains(name) { return this.set.has(name); }
+}
+
+class FakeElement {
+  constructor(tag) {
+    this.tagName = tag.toUpperCase();
+    this.children = [];
+    this.attrs = new Map();
+    this.listeners = new Map();
+    this.classList = new FakeClassList();
+    this.style = {};
+    this.hidden = false;
+    this.parentNode = null;
+    this.clientWidth = 1400;
+  }
+  set className(v) {
+    this.classList = new FakeClassList();
+    for (const part of String(v).split(/\s+/).filter(Boolean)) this.classList.add(part);
+  }
+  get className() { return [...this.classList.set].join(' '); }
+  setAttribute(k, v) { this.attrs.set(k, String(v)); }
+  getAttribute(k) { return this.attrs.get(k); }
+  append(...nodes) {
+    for (const n of nodes) {
+      if (n && typeof n === 'object') n.parentNode = this;
+      this.children.push(n);
+    }
+  }
+  remove() {
+    if (!this.parentNode) return;
+    this.parentNode.children = this.parentNode.children.filter((c) => c !== this);
+    this.parentNode = null;
+  }
+  addEventListener(type, fn) {
+    if (!this.listeners.has(type)) this.listeners.set(type, []);
+    this.listeners.get(type).push(fn);
+  }
+  dispatch(type, event = {}) {
+    for (const fn of this.listeners.get(type) ?? []) fn({ target: this, preventDefault() {}, ...event });
+  }
+  getBoundingClientRect() { return { top: 56 }; }
+  focus() { this.focused = true; }
+  queryAll(pred, out = []) {
+    if (pred(this)) out.push(this);
+    for (const c of this.children) if (c instanceof FakeElement) c.queryAll(pred, out);
+    return out;
+  }
+}
+
+const storage = new Map();
+globalThis.document = {
+  body: new FakeElement('body'),
+  createElement: (tag) => new FakeElement(tag),
+  createElementNS: (_ns, tag) => new FakeElement(tag),
+};
+globalThis.Image = class extends FakeElement { constructor() { super('img'); } };
+globalThis.matchMedia = () => ({ matches: false });
+globalThis.addEventListener = () => {};
+globalThis.scrollY = 0;
+globalThis.innerHeight = 900;
+globalThis.localStorage = {
+  getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+  setItem: (k, v) => storage.set(k, String(v)),
+  removeItem: (k) => storage.delete(k),
+};
+
+const { Windows } = await import('../public/windows.js');
+
+function makeWins(extra = {}, reset = true) {
+  if (reset) storage.clear();
+  const layer = new FakeElement('div');
+  let changes = 0;
+  const reloads = [];
+  const wins = new Windows(layer, {
+    changed: () => { changes++; },
+    content: (id) => {
+      if (id === 'missing') return null;
+      const base = { title: `App ${id}`, node: new FakeElement('div'), ...extra[id] };
+      if (extra[id]?.reload === true) base.reload = () => reloads.push(id);
+      return base;
+    },
+  });
+  return { wins, layer, reloads, changes: () => changes };
+}
+
+test('open mounts a window, brings existing to front, and ignores missing content', () => {
+  const { wins, layer, changes } = makeWins();
+  assert.equal(wins.open('missing'), null);
+  const a = wins.open('a');
+  const b = wins.open('b');
+  assert.equal(layer.children.length, 2);
+  assert.equal(wins.front(), b);
+  assert.ok(b.z > a.z);
+  const aAgain = wins.open('a');
+  assert.equal(aAgain, a);
+  assert.equal(layer.children.length, 2);
+  assert.equal(wins.front(), a);
+  assert.ok(changes() >= 3);
+});
+
+test('hide, toggle, fill, and close update window state', () => {
+  const { wins, layer } = makeWins();
+  const a = wins.open('a');
+  const b = wins.open('b');
+  wins.toggle('b');
+  assert.equal(b.min, true);
+  assert.equal(b.el.hidden, true);
+  assert.equal(wins.front(), a);
+  wins.toggle('b');
+  assert.equal(b.min, false);
+  assert.equal(b.el.hidden, false);
+  assert.equal(wins.front(), b);
+  wins.fill(b);
+  assert.equal(b.max, true);
+  assert.equal(b.el.classList.contains('max'), true);
+  wins.fill(b);
+  assert.equal(b.max, false);
+  wins.close('b');
+  assert.equal(wins.list.has('b'), false);
+  assert.equal(layer.children.length, 1);
+});
+
+test('save and restore persist geometry and ignore corrupted or invalid entries', () => {
+  const { wins } = makeWins();
+  wins.open('a', { x: 100, y: 80, w: 600, h: 420, min: false, max: true });
+  wins.open('b', { x: 140, y: 120, w: 500, h: 380, min: true, max: false });
+
+  const second = makeWins({}, false);
+  assert.equal(second.wins.restore(), true);
+  assert.equal(second.wins.list.get('a').x, 100);
+  assert.equal(second.wins.list.get('a').max, true);
+  assert.equal(second.wins.list.get('b').min, true);
+  assert.equal(second.wins.list.get('b').el.hidden, true);
+
+  storage.set('windows.v1', '{broken');
+  assert.equal(makeWins({}, false).wins.restore(), false);
+
+  storage.set('windows.v1', JSON.stringify([{ id: 'a', x: 'bad', y: 0, w: 400, h: 300 }, { id: 'b', x: 10, y: 20, w: 400, h: 300 }]));
+  const third = makeWins({}, false);
+  assert.equal(third.wins.restore(), true);
+  assert.equal(third.wins.list.has('a'), false);
+  assert.equal(third.wins.list.has('b'), true);
+});
+
+test('reload button renders only when content provides reload()', () => {
+  const { wins, reloads } = makeWins({ withReload: { reload: true }, plain: {} });
+  const w1 = wins.open('withReload');
+  const w2 = wins.open('plain');
+  const reloadBtn1 = w1.el.queryAll((n) => n.tagName === 'BUTTON' && n.title === 'Reload');
+  const reloadBtn2 = w2.el.queryAll((n) => n.tagName === 'BUTTON' && n.title === 'Reload');
+  assert.equal(reloadBtn1.length, 1);
+  assert.equal(reloadBtn2.length, 0);
+  reloadBtn1[0].dispatch('click');
+  assert.deepEqual(reloads, ['withReload']);
+});

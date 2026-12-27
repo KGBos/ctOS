@@ -321,6 +321,119 @@ test('speedtest-tracker handles failed tests and invalid dates', async () => {
   assert.equal(pts[0][1], 500);
 });
 
+test('overlapping check() calls for the same app are skipped while in flight', async () => {
+  const app = { id: 'a', probe: 'http://a/', path: '/' };
+  let release;
+  let calls = 0;
+  let fail = false;
+  const w = new StatusWatcher([app], empty(), {
+    fetch: () => {
+      calls++;
+      if (!fail) return Promise.resolve(new Response('ok'));
+      return new Promise((_, reject) => { release = () => reject(new Error('timeout')); });
+    },
+  });
+  await w.check(app, 1000);
+  assert.equal(w.snapshot()[0].up, true);
+  fail = true;
+  const p1 = w.check(app, 2000);
+  const p2 = w.check(app, 2001);
+  release();
+  await Promise.all([p1, p2]);
+  assert.equal(calls, 2); // 1 initial up + 1 in-flight miss (second overlapping call skipped)
+  assert.equal(w.snapshot()[0].up, true); // Still up after 1 miss (debounce preserved)
+});
+
+test('status tracks when an app entered its current up/down state', async () => {
+  const app = { id: 'a', probe: 'http://a/', path: '/' };
+  let ok = true;
+  const w = new StatusWatcher([app], empty(), { fetch: async () => (ok ? new Response('') : Promise.reject(new Error('no'))) });
+  await w.check(app, 1000);
+  assert.equal(w.snapshot()[0].since, 1000);
+  await w.check(app, 2000);
+  assert.equal(w.snapshot()[0].since, 1000); // Still up.
+  ok = false;
+  await w.check(app, 3000); // Single miss stays up.
+  assert.equal(w.snapshot()[0].since, 1000);
+  await w.check(app, 4000); // Second miss transitions to down.
+  assert.equal(w.snapshot()[0].up, false);
+  assert.equal(w.snapshot()[0].since, 4000);
+  ok = true;
+  await w.check(app, 5000);
+  assert.equal(w.snapshot()[0].up, true);
+  assert.equal(w.snapshot()[0].since, 5000);
+});
+
+test('GET /api/state?fresh=1 triggers a re-check with a 5s cooldown', async () => {
+  const dir = await temp();
+  let hits = 0;
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).startsWith('http://probe.local/')) {
+      if (String(url) === 'http://probe.local/ok') hits++;
+      return new Response('ok');
+    }
+    return origFetch(url, init);
+  };
+  const config = parseConfig({ name: 'FreshTest', apps: [{ id: 'a', name: 'A', icon: 'immich.svg', probe: 'http://probe.local/ok', url: 'http://a.local/' }] });
+  const own = await start({ port: 0, configDir: dir, config, dataFile: join(dir, 'h.json'), secretsDir: dir });
+  try {
+    await own.first;
+    const at = `http://127.0.0.1:${own.port}`;
+    const before = hits;
+    const res1 = await origFetch(`${at}/api/state?fresh=1`);
+    assert.equal(res1.status, 200);
+    assert.ok(hits > before, 'first ?fresh=1 should re-check probes');
+    const afterFirst = hits;
+    const res2 = await origFetch(`${at}/api/state?fresh=1`);
+    assert.equal(res2.status, 200);
+    assert.equal(hits, afterFirst, 'second ?fresh=1 within 5s should be throttled');
+    assert.equal((await origFetch(`${at}/api/state`, { method: 'POST' })).status, 405);
+  } finally {
+    globalThis.fetch = origFetch;
+    await own.stop();
+  }
+});
+
+test('reload picks up config changes, preserves app state, and rejects invalid edits', async () => {
+  const dir = await temp();
+  const cfgPath = join(dir, 'config.json');
+  const writeCfg = (c) => writeFile(cfgPath, JSON.stringify(c));
+  const appA = { id: 'a', name: 'A', icon: 'immich.svg', probe: 'http://127.0.0.1:1/', url: 'http://a.local/' };
+  const appB = { id: 'b', name: 'B', icon: 'mealie.svg', probe: 'http://127.0.0.1:1/', url: 'http://b.local/' };
+  await writeCfg({ name: 'One', apps: [appA] });
+
+  const own = await start({ port: 0, configDir: dir, dataFile: join(dir, 'h.json'), secretsDir: dir });
+  try {
+    await own.first;
+    const at = `http://127.0.0.1:${own.port}`;
+    const prior = own.status.now.get('a');
+    prior.since = 12345;
+    assert.match(await (await fetch(at)).text(), /<title>One<\/title>/);
+
+    await writeCfg({ name: 'Two', apps: [appA, appB] });
+    await own.reload();
+    assert.match(await (await fetch(at)).text(), /<title>Two<\/title>/);
+    const state = await (await fetch(`${at}/api/state`)).json();
+    assert.deepEqual(state.apps.map((a) => a.id), ['a', 'b']);
+    assert.equal(state.apps[0].since, 12345);
+
+    await writeFile(cfgPath, '{bad json');
+    await assert.rejects(() => own.reload());
+    assert.match(await (await fetch(at)).text(), /<title>Two<\/title>/);
+    assert.deepEqual((await (await fetch(`${at}/api/state`)).json()).apps.map((a) => a.id), ['a', 'b']);
+
+    // Changing an app's probe resets cached frame state; subsequent reload still works after a failure.
+    own.status.now.get('a').frame = true;
+    await writeCfg({ name: 'Three', apps: [{ ...appA, probe: 'http://127.0.0.1:2/' }, appB] });
+    await own.reload();
+    assert.match(await (await fetch(at)).text(), /<title>Three<\/title>/);
+    assert.equal(own.status.now.get('a').frame, null);
+  } finally {
+    await own.stop();
+  }
+});
+
 test('unchanged files are not sent again', async () => {
   const first = await fetch(`${base}/desktop.css`);
   await first.text();

@@ -88,7 +88,7 @@ a{color:inherit;text-decoration:none}
 .row img{width:26px;height:26px;object-fit:contain;flex:none}
 .row b{flex:0 0 148px;font-weight:600}
 .row svg{flex:1;min-width:0;height:18px}
-.row em{flex:0 0 66px;text-align:right;font-style:normal;font-size:14px;color:#4a5164;white-space:nowrap}
+.row em{flex:0 0 auto;min-width:66px;text-align:right;font-style:normal;font-size:14px;color:#4a5164;white-space:nowrap}
 .row em.bad{color:#c21f1f;font-weight:700}
 .row .d{flex:1;min-width:0;font-size:14px;font-weight:400;color:#4a5164}
 
