@@ -28,8 +28,12 @@ export function buildWidgets(entries, types) {
     if (!type) throw new Error(`widget "${entry.id}": there is no type "${entry.type}". Known types: ${[...types.keys()].sort().join(', ')}`);
     const options = { ...type.defaults, ...entry };
     if (!options.url) throw new Error(`widget "${entry.id}": "url" is missing`);
+    const every = entry.every ?? type.every ?? 60;
+    if (typeof every !== 'number' || !Number.isFinite(every) || every < 5 || every > 86400) {
+      throw new Error(`widget "${entry.id}": "every" must be a number between 5 and 86400 seconds`);
+    }
     const cards = typeof type.cards === 'function' ? type.cards(options) : type.cards;
-    return { id: entry.id, url: options.url, app: entry.app ?? entry.id, every: entry.every ?? type.every ?? 60, cards, load: type.load, options };
+    return { id: entry.id, url: options.url, app: entry.app ?? entry.id, every, cards, load: type.load, options };
   });
 }
 
