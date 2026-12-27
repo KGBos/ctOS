@@ -48,6 +48,12 @@ class FakeElement {
     if (!this.listeners.has(type)) this.listeners.set(type, []);
     this.listeners.get(type).push(fn);
   }
+  removeEventListener(type, fn) {
+    const list = this.listeners.get(type);
+    if (list) this.listeners.set(type, list.filter((f) => f !== fn));
+  }
+  closest() { return null; }
+  setPointerCapture() {}
   dispatch(type, event = {}) {
     for (const fn of this.listeners.get(type) ?? []) fn({ target: this, preventDefault() {}, ...event });
   }
@@ -70,6 +76,7 @@ globalThis.Image = class extends FakeElement { constructor() { super('img'); } }
 globalThis.matchMedia = () => ({ matches: false });
 globalThis.addEventListener = () => {};
 globalThis.scrollY = 0;
+globalThis.innerWidth = 1400;
 globalThis.innerHeight = 900;
 globalThis.localStorage = {
   getItem: (k) => (storage.has(k) ? storage.get(k) : null),
@@ -165,4 +172,94 @@ test('reload button renders only when content provides reload()', () => {
   assert.equal(reloadBtn2.length, 0);
   reloadBtn1[0].dispatch('click');
   assert.deepEqual(reloads, ['withReload']);
+});
+
+test('snap tiles left/right, toggles off, clears on fill, and sanitizes on restore', () => {
+  const { wins } = makeWins();
+  const w = wins.open('a');
+  wins.snap(w, 'left');
+  assert.equal(w.snap, 'left');
+  assert.equal(w.el.classList.contains('snapped'), true);
+  assert.equal(w.el.style.left, '0px');
+  assert.equal(w.el.style.width, '700px');
+
+  wins.snap(w, 'right');
+  assert.equal(w.snap, 'right');
+  assert.equal(w.el.style.left, '700px');
+
+  wins.snap(w, 'right');
+  assert.equal(w.snap, null);
+  assert.equal(w.el.classList.contains('snapped'), false);
+
+  wins.snap(w, 'left');
+  wins.fill(w);
+  assert.equal(w.max, true);
+  assert.equal(w.snap, null);
+
+  wins.fill(w);
+  wins.snap(w, 'right');
+  const restored = makeWins({}, false);
+  assert.equal(restored.wins.restore(), true);
+  assert.equal(restored.wins.list.get('a').snap, 'right');
+
+  storage.set('windows.v1', JSON.stringify([{ id: 'b', x: 10, y: 20, w: 400, h: 300, snap: 'diagonal' }, { id: 'c', x: 10, y: 20, w: 400, h: 300, max: true, snap: 'left' }]));
+  const sanitized = makeWins({}, false);
+  assert.equal(sanitized.wins.restore(), true);
+  assert.equal(sanitized.wins.list.get('b').snap, null);
+  assert.equal(sanitized.wins.list.get('c').max, true);
+  assert.equal(sanitized.wins.list.get('c').snap, null);
+});
+
+test('dragging a snapped window ignores <=6px jitter and unsnaps from its snapped position', () => {
+  const { wins } = makeWins();
+  const w = wins.open('a', { x: 40, y: 60, w: 500, h: 400 });
+  wins.snap(w, 'right');
+  const bar = w.el.children[0];
+
+  // Small jitter near edge should keep the window snapped and show no preview.
+  bar.dispatch('pointerdown', { button: 0, pointerId: 1, clientX: 1390, clientY: 10 });
+  bar.dispatch('pointermove', { clientX: 1395, clientY: 12 });
+  assert.equal(w.snap, 'right');
+  assert.equal(wins.snapPreview, null);
+  bar.dispatch('lostpointercapture');
+  assert.equal(w.snap, 'right');
+
+  // Drag past 6px should unsnap relative to the right-half box (x=700, y=0), not stale x=40.
+  bar.dispatch('pointerdown', { button: 0, pointerId: 2, clientX: 900, clientY: 20 });
+  bar.dispatch('pointermove', { clientX: 920, clientY: 45 });
+  assert.equal(w.snap, null);
+  assert.equal(w.x, 720);
+  assert.equal(w.y, 25);
+  bar.dispatch('lostpointercapture');
+  assert.equal(w.snap, null);
+});
+
+test('keyboard shortcuts snap, maximize, and close focused windows', () => {
+  const { wins } = makeWins();
+  const w = wins.open('a');
+  w.el.dispatch('keydown', { altKey: true, key: 'ArrowLeft' });
+  assert.equal(w.snap, 'left');
+  w.el.dispatch('keydown', { altKey: true, key: 'ArrowRight' });
+  assert.equal(w.snap, 'right');
+  w.el.dispatch('keydown', { altKey: true, key: 'ArrowUp' });
+  assert.equal(w.max, true);
+  assert.equal(w.snap, null);
+  w.el.dispatch('keydown', { key: 'Escape' });
+  assert.equal(wins.list.has('a'), false);
+});
+
+test('hideAll minimises all windows and closeAll removes them', () => {
+  const { wins, layer } = makeWins();
+  const a = wins.open('a');
+  const b = wins.open('b');
+  wins.hideAll();
+  assert.equal(a.min, true);
+  assert.equal(b.min, true);
+  assert.equal(a.el.hidden, true);
+  assert.equal(b.el.hidden, true);
+  assert.equal(wins.front(), undefined);
+
+  wins.closeAll();
+  assert.equal(wins.list.size, 0);
+  assert.equal(layer.children.length, 0);
 });
