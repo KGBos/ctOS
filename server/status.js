@@ -33,6 +33,7 @@ export class StatusWatcher {
 
   async check(app, at = Date.now()) {
     const s = this.now.get(app.id);
+    const prevUp = s.up;
     const started = performance.now();
     let ok = false;
     try {
@@ -51,6 +52,8 @@ export class StatusWatcher {
     if (!s.up) log[slot] = 0;
     else log[slot] ??= 1;
     for (const key of Object.keys(log)) if (Number(key) <= slot - BUCKETS) delete log[key];
+
+    if (ok && prevUp === false && s.frame === null) await this.checkFrame(app);
   }
 
   /** Looks at the page people actually open, following redirects within the app. */
@@ -71,12 +74,15 @@ export class StatusWatcher {
           return;
         }
         const next = res.status >= 300 && res.status < 400 && res.headers.get('location');
-        if (!next) break;
+        if (!next) {
+          s.frame = true;
+          return;
+        }
         const to = new URL(next, url);
         // Apps redirect to their public name; keep asking the local address.
         url = new URL(to.pathname + to.search, origin);
       }
-      s.frame = true;
+      s.frame = false;
     } catch {
       // Leave the last answer in place until the app responds again.
     }

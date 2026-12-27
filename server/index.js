@@ -46,6 +46,7 @@ export async function start({
   config: given,
   every = 60e3,
 } = {}) {
+  if (configDir) configDir = resolve(configDir);
   const config = given ?? (await loadConfig(configDir, process.env));
   const about = config.about && (await readFile(join(configDir, 'about.html'), 'utf8'));
   const types = await loadTypes(join(ROOT, 'widgets'), join(configDir, 'widgets'));

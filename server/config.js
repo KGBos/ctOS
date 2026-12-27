@@ -51,6 +51,9 @@ export function parseConfig(raw, env = {}) {
   }
   const folders = (c.folders ?? []).map((f, i) => {
     check('folder', f, `folder ${i + 1} (${f?.id ?? 'no id'})`, ['id', 'name']);
+    if (f.optional !== undefined && typeof f.optional !== 'boolean') {
+      throw new Error(`folder ${i + 1} (${f.id}): "optional" must be true or false`);
+    }
     return { desc: '', note: '', optional: false, ...f };
   });
   unique(folders, 'folder');
@@ -59,8 +62,14 @@ export function parseConfig(raw, env = {}) {
     const where = `app ${i + 1} (${a?.id ?? 'no id'})`;
     check('app', a, where, ['id', 'name', 'icon', 'probe']);
     if (!ICON.test(a.icon)) throw new Error(`${where}: icon must be an .svg or .png file name`);
-    if (a.folder !== undefined && !folders.some((f) => f.id === a.folder)) throw new Error(`${where}: there is no folder "${a.folder}"`);
-    if (!a.url && !c.domain) throw new Error(`${where}: needs a "url", because no "domain" is set`);
+    for (const key of ['dock', 'window']) {
+      if (a[key] !== undefined && typeof a[key] !== 'boolean') {
+        throw new Error(`${where}: "${key}" must be true or false`);
+      }
+    }
+    const folder = a.folder !== undefined ? folders.find((f) => f.id === a.folder) : null;
+    if (a.folder !== undefined && !folder) throw new Error(`${where}: there is no folder "${a.folder}"`);
+    if (!a.url && !c.domain && !folder?.domain) throw new Error(`${where}: needs a "url", because no "domain" is set`);
     if (a.path !== undefined && !/^\/(?!\/)/.test(a.path)) throw new Error(`${where}: path must start with one "/"`);
     return {
       desc: '', path: '/', dock: false, folder: null, ...a,

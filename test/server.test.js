@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, readdir, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { after, before, test } from 'node:test';
 import { demo } from '../dev/demo.js';
 import { appUrl } from '../public/links.js';
@@ -45,6 +45,18 @@ test('mistakes in the settings are named in the error', () => {
   bad({ domain: 'https://a.example.com' }, /plain domain/);
   bad({ domain: '${NOPE}' }, /\$\{NOPE\}, but that variable is not set/);
   assert.throws(() => buildWidgets([{ type: 'nope', id: 'n' }], types), /no type "nope". Known types: beszel, immich/);
+  bad({ folders: [{ id: 'gpu', name: 'GPU', optional: 'true' }] }, /"optional" must be true or false/);
+  bad({ apps: [{ ...APP, dock: 'false' }] }, /"dock" must be true or false/);
+  bad({ apps: [{ ...APP, window: 'true' }] }, /"window" must be true or false/);
+  for (const every of [0, -5, '60', 999999]) {
+    assert.throws(() => buildWidgets([{ type: 'immich', id: 'im', url: 'http://x/', every }], types), /"every" must be a number between 5 and 86400/);
+  }
+});
+
+test('an app can inherit its folder domain without a top-level domain', () => {
+  const cfg = parseConfig({ folders: [{ id: 'gpu', name: 'GPU', domain: 'gpu.example.com' }], apps: [{ ...APP, folder: 'gpu' }] });
+  assert.equal(cfg.domain, null);
+  assert.equal(appUrl(cfg.apps[0], '127.0.0.1', cfg), 'https://x.gpu.example.com/');
 });
 
 test('private values can come from the environment', () => {
@@ -75,7 +87,7 @@ test('your own icons and widgets are picked up', async () => {
   await writeFile(join(dir, 'icons/x.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
   await writeFile(join(dir, 'widgets/count.js'), "export default { cards: [{ id: 'n', title: 'N' }], async load({ options }) { return { n: { value: options.start } }; } };");
   const config = parseConfig({ name: 'A $& <b>', apps: [{ ...APP, url: 'http://x/' }], widgets: [{ type: 'count', url: 'http://x/', start: 7 }] });
-  const own = await start({ port: 0, configDir: dir, config, dataFile: join(dir, 'h.json'), secretsDir: dir });
+  const own = await start({ port: 0, configDir: relative(process.cwd(), dir), config, dataFile: join(dir, 'h.json'), secretsDir: dir });
   try {
     await own.first;
     const at = `http://127.0.0.1:${own.port}`;
@@ -228,6 +240,85 @@ test('the site serves its pages and nothing outside public/', async () => {
   assert.equal((await fetch(`${base}/api/state`, { method: 'POST' })).status, 405);
   const html = await (await fetch(base)).text();
   assert.ok(!html.includes('{{') && html.includes('<title>ctOS</title>'));
+});
+
+test('a 5-hop redirect loop is not marked framable', async () => {
+  const app = { id: 'loop', probe: 'http://127.0.0.1:1/', path: '/' };
+  const w = new StatusWatcher([app], empty(), {
+    fetch: async () => new Response(null, { status: 302, headers: { location: '/next' } }),
+  });
+  await w.checkFrame(app);
+  assert.equal(w.snapshot()[0].frame, false);
+});
+
+test('an app that starts down gets its frame check when it wakes up', async () => {
+  const app = { id: 'gpu', probe: 'http://127.0.0.1:1/ping', path: '/' };
+  let up = false;
+  const seen = [];
+  const w = new StatusWatcher([app], empty(), {
+    fetch: async (url) => {
+      seen.push(String(url));
+      if (!up) throw new Error('asleep');
+      return new Response('', { headers: { 'x-frame-options': 'DENY' } });
+    },
+  });
+  await w.check(app);
+  await w.checkFrame(app);
+  assert.equal(w.snapshot()[0].up, false);
+  assert.equal(w.snapshot()[0].frame, null);
+  up = true;
+  await w.check(app);
+  assert.equal(w.snapshot()[0].up, true);
+  assert.equal(w.snapshot()[0].frame, false);
+  assert.deepEqual(seen.slice(-2), ['http://127.0.0.1:1/ping', 'http://127.0.0.1:1/']);
+});
+
+test('beszel handles empty names, retries on empty list, and reads extra disks', async () => {
+  const beszelType = types.get('beszel');
+  assert.deepEqual(beszelType.cards({ system: '', disk: '' }).map((c) => c.title), [' memory', ' storage']);
+
+  const dir = await temp();
+  await writeFile(join(dir, 'b_username'), 'admin\n');
+  await writeFile(join(dir, 'b_password'), 'pw\n');
+  const [widget] = buildWidgets([{ type: 'beszel', id: 'b', url: 'http://127.0.0.1:1/', system: 'core', disk: 'data' }], types);
+  let logins = 0;
+  let valid = 2;
+  const r = new WidgetRunner([widget], empty(), {
+    secretsDir: dir,
+    fetch: async (url, { headers }) => {
+      if (String(url).endsWith('/auth-with-password')) return reply({ token: `t${++logins}` });
+      if (headers.authorization !== `Bearer t${valid}`) return reply({ items: [] });
+      return reply({ items: [{ name: 'core', status: 'up', info: { mp: 42, cpu: 12.6, dp: 50, efs: { '/mnt/data': 81.2 } } }] });
+    },
+  });
+  await r.refresh(widget);
+  assert.equal(logins, 2);
+  const cards = Object.fromEntries(r.snapshot().map((c) => [c.id, c]));
+  assert.equal(cards['b.memory'].value, 42);
+  assert.equal(cards['b.storage'].value, 81.2);
+  assert.equal(cards['b.storage'].note, '19% free');
+
+  const [missingDisk] = buildWidgets([{ type: 'beszel', id: 'b', url: 'http://127.0.0.1:1/', system: 'core', disk: 'nvme' }], types);
+  await r.refresh(missingDisk);
+  assert.equal(Object.fromEntries(r.snapshot().map((c) => [c.id, c]))['b.storage'].value, null);
+  assert.match(Object.fromEntries(r.snapshot().map((c) => [c.id, c]))['b.storage'].note, /nvme/);
+});
+
+test('speedtest-tracker handles failed tests and invalid dates', async () => {
+  const [widget] = buildWidgets([{ type: 'speedtest-tracker', id: 'st', url: 'http://127.0.0.1:1/' }], types);
+  let payload = { data: { failed: true, download: null } };
+  const store = empty();
+  const r = new WidgetRunner([widget], store, { secretsDir: await temp(), fetch: async () => reply(payload) });
+  await r.refresh(widget);
+  assert.equal(r.snapshot()[0].value, null);
+  assert.match(r.snapshot()[0].note, /failed/);
+
+  payload = { data: { failed: false, download: 500, upload: 40, ping: 12, created_at: 'not-a-date' } };
+  await r.refresh(widget);
+  const pts = store.series('st.download');
+  assert.equal(pts.length, 1);
+  assert.ok(Number.isFinite(pts[0][0]));
+  assert.equal(pts[0][1], 500);
 });
 
 test('unchanged files are not sent again', async () => {

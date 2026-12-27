@@ -114,13 +114,15 @@ const number = (v, digits = 0) => v.toLocaleString('en-US', { minimumFractionDig
 function chart({ series, unit, digits, title }) {
   const max = Math.max(...series.map(([, v]) => v)) * 1.08 || 1;
   const [t0, t1] = [series[0][0], series.at(-1)[0]];
-  const x = (t) => ((t - t0) / (t1 - t0)) * 1000;
+  const span = t1 - t0 || 1;
+  const x = (t) => ((t - t0) / span) * 1000;
   const y = (v) => 98 - (v / max) * 96;
   const line = series.map(([t, v]) => `${x(t).toFixed(1)},${y(v).toFixed(1)}`).join('L');
   const box = el('div', { className: 'chart' });
   const low = Math.min(...series.map(([, v]) => v));
+  const u = unit ? (unit === '%' ? '%' : ` ${unit}`) : '';
   box.append(
-    svg('svg', { viewBox: '0 0 1000 100', preserveAspectRatio: 'none', role: 'img', 'aria-label': `${title} since ${time(t0)}: between ${number(low, digits)} and ${number(max / 1.08, digits)} ${unit}` },
+    svg('svg', { viewBox: '0 0 1000 100', preserveAspectRatio: 'none', role: 'img', 'aria-label': `${title} since ${time(t0)}: between ${number(low, digits)} and ${number(max / 1.08, digits)}${u}` },
       svg('path', { class: 'area', d: `M0,100L${line}L1000,100Z` }),
       svg('path', { class: 'line', d: `M${line}` })),
   );
@@ -134,7 +136,7 @@ function chart({ series, unit, digits, title }) {
     hair.hidden = tip.hidden = false;
     const px = (x(t) / 1000) * r.width;
     hair.style.left = `${Math.min(px, r.width - 1)}px`;
-    tip.textContent = `${number(v, digits)} ${unit} at ${time(t)}`;
+    tip.textContent = `${number(v, digits)}${u} at ${time(t)}`;
     tip.style.left = `${Math.max(6, Math.min(px - tip.offsetWidth / 2, r.width - tip.offsetWidth - 6))}px`;
   });
   box.addEventListener('pointerleave', () => (hair.hidden = tip.hidden = true));
@@ -321,7 +323,11 @@ function draw() {
   drawWidgets();
   drawDock();
   $('summary').textContent = summary().short;
-  for (const node of document.querySelectorAll('[data-panel]')) panelFor(node.dataset.panel).draw(node);
+  for (const node of document.querySelectorAll('[data-panel]')) {
+    const panel = panelFor(node.dataset.panel);
+    if (panel) panel.draw(node);
+    else wins.close(node.dataset.panel);
+  }
 }
 let timer;
 async function refresh() {
@@ -339,7 +345,7 @@ async function refresh() {
     if (state) draw();
     else $('summary').textContent = 'Can’t reach the server';
   }
-  const starting = !state || state.apps.some((a) => a.up === null || a.frame === null);
+  const starting = !state || state.apps.some((a) => a.up === null);
   if (!document.hidden) timer = setTimeout(refresh, lost || starting ? 4000 : 30e3);
 }
 document.addEventListener('visibilitychange', () => (document.hidden ? clearTimeout(timer) : refresh()));

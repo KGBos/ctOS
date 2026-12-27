@@ -2,7 +2,7 @@
 //   system: the machine's name in Beszel
 //   disk:   part of an extra disk's name, or leave it out for the main disk
 const find = (map, name) => Object.entries(map ?? {}).find(([k]) => k.toLowerCase().includes(name))?.[1];
-const capital = (s) => s[0].toUpperCase() + s.slice(1);
+const capital = (s) => (s ? s[0].toUpperCase() + s.slice(1) : '');
 const pct = (value, note) => ({ value, unit: '%', digits: 0, meter: value, note });
 
 export default {

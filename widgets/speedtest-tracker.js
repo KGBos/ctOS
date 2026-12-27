@@ -10,7 +10,8 @@ export default {
     if (data.failed || data.download == null) {
       return { download: { value: null, note: 'The last speed test failed' } };
     }
-    const at = Date.parse(data.created_at);
+    const parsed = Date.parse(data.created_at);
+    const at = Number.isFinite(parsed) ? parsed : Date.now();
     const points = record('download', data.download, { now: at, every: 1, keep: DAY + 3600e3 });
     return {
       download: {
